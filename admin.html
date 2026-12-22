@@ -477,6 +477,7 @@ main{padding:22px 16px 32px;}
 .toast.error{background:#A12E33;}
 @media(prefers-reduced-motion:reduce){.sk::after,.loading-img::after,.prod-row,.order-card,.cat-row,.shake,.tab-btn span.pop,.modal-overlay.closing .modal{animation:none !important;}}
 </style>
+<style>.season-shape-preview{flex-wrap:wrap;}.season-shape-preview .sticker{width:40px;height:40px;}</style>
 </head>
 <body>
 
@@ -585,7 +586,7 @@ main{padding:22px 16px 32px;}
 
       <h3 class="section-sub">Decoración de temporada</h3>
       <p style="font-size:.78rem; opacity:.6; margin-top:-6px; margin-bottom:12px;">
-        Cambia la forma de los detalles suaves del fondo (los que están detrás del título) y de las líneas que separan categorías, según la época o festividad.
+        Pone stickers arriba del nombre y entre las categorías, según la época. Elige uno y toca «Guardar cambios».
       </p>
       <div class="field">
         <label>Tema decorativo</label>
@@ -596,7 +597,7 @@ main{padding:22px 16px 32px;}
           <option value="crosses">Semana Santa</option>
           <option value="flowers">Día de la madre</option>
           <option value="stars-flag">Independencia</option>
-          <option value="leaves">Otoño / Halloween</option>
+          <option value="leaves">Halloween</option>
           <option value="snow">Navidad</option>
           <option value="fireworks">Año nuevo</option>
         </select>
@@ -605,7 +606,7 @@ main{padding:22px 16px 32px;}
         <input type="color" id="theme-season-color">
         <div class="swatch-label"><div class="name">Color de las figuras decorativas</div><input type="text" class="hex-input" id="hex-season-color" maxlength="7" placeholder="#F0C4CE" autocomplete="off" spellcheck="false" aria-label="Código de color de las figuras decorativas"></div>
       </div>
-      <p style="font-size:.78rem; opacity:.6; margin-top:-8px; margin-bottom:12px;">
+      <p id="season-color-note" style="font-size:.78rem; opacity:.6; margin-top:-8px; margin-bottom:12px;">
         Independiente del color primario — así puedes elegir, por ejemplo, un dorado para las figuras de Navidad sin cambiar el color de las etiquetas.
       </p>
       <div class="season-shape-preview" id="season-shape-preview"></div>
@@ -1490,31 +1491,32 @@ document.addEventListener('visibilitychange', () => {
   if(!document.hidden && document.getElementById('app').style.display === 'block') checkNewOrders();
 });
 
-const SEASON_SHAPES = {
-  circles: { label: 'Círculos (clásico)', path: 'M12,2 a10,10 0 1,0 0.001,0 Z' },
-  carnival: { label: 'Carnaval de Barranquilla', path: 'M12 2c1.8 0 3.2 1.6 3.2 3.4 0 1.1-.5 2-1.2 2.7 1.9.4 3.5 1.9 4.4 3.8.6-.4 1.4-.6 2.1-.4 1.6.4 2.6 2 2.2 3.6-.4 1.5-1.9 2.5-3.5 2.2-.5 1.9-1.8 3.5-3.6 4.3.3.7.3 1.5 0 2.2-.6 1.5-2.3 2.2-3.8 1.6-1.4-.6-2.1-2.1-1.7-3.6-2 0-3.9-.8-5.3-2.2-.5.6-1.3.9-2.1.9-1.6 0-2.9-1.3-2.9-2.9 0-1.5 1.1-2.7 2.5-2.9-.3-.9-.4-1.8-.3-2.8-.8 0-1.6-.4-2.1-1-1-1.2-.8-3 .4-4 1.1-.9 2.7-.8 3.7.2.8-1.6 2.2-2.8 3.9-3.4-.3-.6-.4-1.3-.3-2C9.1 3.2 10.4 2 12 2z' },
-  hearts: { label: 'Amor y amistad', path: 'M12 21s-7.5-4.6-10-9.1C.3 8.8 1.8 5 5.4 5c2 0 3.5 1.1 4.6 2.7C11.1 6.1 12.6 5 14.6 5c3.6 0 5.1 3.8 3.4 6.9C15.5 16.4 12 21 12 21z' },
-  crosses: { label: 'Semana Santa', path: 'M10.5 2h3v7.5H21v3h-7.5V22h-3v-9.5H3v-3h7.5V2z' },
-  flowers: { label: 'Día de la madre', path: 'M12 2c1.4 1.4 1.4 3.6 0 5-1.4-1.4-1.4-3.6 0-5zm0 15c1.4 1.4 1.4 3.6 0 5-1.4-1.4-1.4-3.6 0-5zM2 12c1.4-1.4 3.6-1.4 5 0-1.4 1.4-3.6 1.4-5 0zm15 0c1.4-1.4 3.6-1.4 5 0-1.4 1.4-3.6 1.4-5 0zM5.6 5.6c1.9-.5 3.8.5 4.3 2.4-1.9.5-3.8-.5-4.3-2.4zm8.5 8.5c1.9-.5 3.8.5 4.3 2.4-1.9.5-3.8-.5-4.3-2.4zm0-8.5c.5-1.9 2.4-2.9 4.3-2.4-.5 1.9-2.4 2.9-4.3 2.4zm-8.5 8.5c.5-1.9 2.4-2.9 4.3-2.4-.5 1.9-2.4 2.9-4.3 2.4zM12 9.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z' },
-  'stars-flag': { label: 'Independencia', path: 'M12 2l2.6 6.6L22 9l-5.4 4.6L18.2 21 12 17.1 5.8 21l1.6-7.4L2 9l7.4-.4L12 2z' },
-  leaves: { label: 'Otoño / Halloween', path: 'M12 2c4 2 7 6.5 7 11a7 7 0 0 1-14 0c0-4.5 3-9 7-11zm0 4v14' },
-  snow: { label: 'Navidad', path: 'M12 2v20M4 7l16 10M20 7L4 17M2 12h20M6 4l12 16M18 4L6 20' },
-  fireworks: { label: 'Año nuevo', path: 'M12 2v6M12 16v6M2 12h6M16 12h6M4.9 4.9l4.2 4.2M14.9 14.9l4.2 4.2M19.1 4.9l-4.2 4.2M9.1 14.9l-4.2 4.2' }
+// Stickers de cada tema (Twemoji, CC BY 4.0)
+const STICKERS = {
+  carnival: ['1f3ad','1f941','1fa87','1f33a','1f389'],
+  hearts: ['1f49d','1f48c','1f339','1f495','1f496'],
+  crosses: ['1f33f','1f54a','271d','1f56f','1f33f'],
+  flowers: ['1f490','1f337','1f338','1f339','1f496'],
+  'stars-flag': ['1f1e8-1f1f4','2b50','1f386','2b50','1f1e8-1f1f4'],
+  leaves: ['1f383','1f47b','1f987','1f342','1f383'],
+  snow: ['1f384','1f381','26c4','1f514','2728'],
+  fireworks: ['1f386','1f942','1f389','2728','1f386']
 };
+const stickerImg = code => `<img class="sticker" src="stickers/${code}.svg" alt="" width="36" height="36">`;
 
 function renderSeasonShapePreview(key){
-  const shape = SEASON_SHAPES[key] || SEASON_SHAPES.circles;
-  const seasonColor = document.getElementById('theme-season-color').value || '#F0C4CE';
-  const wrap = document.getElementById('season-shape-preview');
-  wrap.innerHTML = `
-    <svg viewBox="0 0 24 24" fill="none" stroke="${seasonColor}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-      <path d="${shape.path}"/>
-    </svg>
-    <svg viewBox="0 0 24 24" fill="${seasonColor}" opacity=".8">
-      <path d="${shape.path}"/>
-    </svg>
-    <span style="font-size:.82rem; opacity:.7;">Así se verán las figuras del tema "${shape.label}"</span>
-  `;
+  const set = STICKERS[key];
+  const select = document.getElementById('theme-season-shape');
+  const label = select.options[select.selectedIndex]?.text || '';
+  const color = document.getElementById('theme-season-color').value || '#F0C4CE';
+  // El color solo aplica a los círculos: los stickers ya traen el suyo
+  document.getElementById('theme-season-color').closest('.swatch-field').style.display = set ? 'none' : '';
+  document.getElementById('season-color-note').style.display = set ? 'none' : '';
+  const figures = set
+    ? set.map(stickerImg).join('')
+    : `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="${color}"/></svg>`.repeat(3);
+  document.getElementById('season-shape-preview').innerHTML =
+    figures + `<span style="font-size:.82rem; opacity:.7; width:100%;">Así se verá el tema "${escapeHtml(label)}"</span>`;
 }
 
 async function loadTheme(){
