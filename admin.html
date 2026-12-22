@@ -447,6 +447,36 @@ main{padding:22px 16px 32px;}
 .summary-chip{border-color:var(--text);}
 .summary-chip.total{background:var(--text);color:#fff;}
 </style>
+<style id="efectos-admin">
+.sk{position:relative;overflow:hidden;height:88px;margin-bottom:12px;border-radius:20px;border:1px solid var(--line);background:color-mix(in srgb,var(--primary) 24%,#fff);}
+.sk::after,.loading-img::after{content:"";position:absolute;inset:0;background:linear-gradient(105deg,transparent 30%,rgba(255,255,255,.85) 50%,transparent 70%);transform:translateX(-100%);animation:shimmer 1.4s ease-in-out infinite;}
+@keyframes shimmer{to{transform:translateX(100%);}}
+.loading-img{position:relative;}
+.thumb img,.photo-thumb img{transition:opacity .35s ease,filter .45s ease;}
+.loading-img img{opacity:0;filter:blur(8px);}
+.load-error{text-align:center;padding:36px 20px;}
+.load-error p{margin-bottom:14px;}
+.prod-row,.order-card,.cat-row{animation:rise 300ms var(--ease-out) backwards;}
+.prod-row:nth-child(2),.order-card:nth-child(2),.cat-row:nth-child(2){animation-delay:60ms;}
+.prod-row:nth-child(3),.order-card:nth-child(3),.cat-row:nth-child(3){animation-delay:120ms;}
+.prod-row:nth-child(n+4),.order-card:nth-child(n+4),.cat-row:nth-child(n+4){animation-delay:180ms;}
+@keyframes rise{from{opacity:0;transform:translateY(10px);}}
+.quiet .order-card{animation:none;}
+.modal-overlay.closing{animation:fade-out 210ms ease-in forwards;}
+.modal-overlay.closing .modal{animation:sheet-down 210ms ease-in forwards;}
+@keyframes fade-out{to{opacity:0;}}
+@keyframes sheet-down{to{transform:translateY(40%);}}
+.btn.sending::before{content:"";width:14px;height:14px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:spin .7s linear infinite;}
+@keyframes spin{to{transform:rotate(360deg);}}
+.field.bad input{border-color:var(--danger);}
+.field-error{display:block;color:#A12E33;font-size:.8rem;font-weight:700;margin-top:4px;}
+.shake{animation:shake 320ms ease;}
+@keyframes shake{25%{transform:translateX(-6px);}60%{transform:translateX(5px);}}
+.tab-btn span.pop{animation:pop 500ms cubic-bezier(.34,1.56,.64,1);}
+@keyframes pop{from{transform:scale(.3);}}
+.toast.error{background:#A12E33;}
+@media(prefers-reduced-motion:reduce){.sk::after,.loading-img::after,.prod-row,.order-card,.cat-row,.shake,.tab-btn span.pop,.modal-overlay.closing .modal{animation:none !important;}}
+</style>
 </head>
 <body>
 
@@ -737,11 +767,61 @@ const COLOR_FIELDS = [
   { picker: 'theme-season-color', hex: 'hex-season-color' }
 ];
 
-function toast(msg){
+let toastTimer;
+function toast(msg, isError){
   const t = document.getElementById('toast');
   t.textContent = msg;
+  t.classList.toggle('error', !!isError);
   t.classList.add('show');
-  setTimeout(()=>t.classList.remove('show'), 2200);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(()=>t.classList.remove('show'), isError ? 4500 : 2500);
+}
+
+// Supabase no lanza los errores solo: esta función los revisa
+async function run(query){
+  let timer;
+  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Tiempo de espera agotado')), 10000); });
+  try{
+    const res = await Promise.race([query, timeout]);
+    if(res.error) throw res.error;
+    return res.data;
+  } finally { clearTimeout(timer); }
+}
+
+// Para guardar o borrar: avisa si falla y devuelve false
+async function save(query, okMsg){
+  try{
+    await run(query);
+    if(okMsg) toast(okMsg);
+    return true;
+  }catch(e){
+    console.error(e);
+    toast('No se pudo guardar. Revisa tu internet e inténtalo de nuevo.', true);
+    return false;
+  }
+}
+
+function busy(btn, on, label){
+  btn.disabled = on;
+  btn.classList.toggle('sending', on);
+  btn.textContent = on ? 'Guardando…' : label;
+}
+
+function softImg(img){
+  if(!img || (img.complete && img.naturalWidth)) return;
+  const box = img.parentElement;
+  box.classList.add('loading-img');
+  const done = () => box.classList.remove('loading-img');
+  img.addEventListener('load', done, { once:true });
+  img.addEventListener('error', done, { once:true });
+}
+
+const SKELETON = '<div class="sk"></div>'.repeat(3);
+function skeleton(id){ document.getElementById(id).innerHTML = SKELETON; }
+function loadError(id, retry){
+  const el = document.getElementById(id);
+  el.innerHTML = '<div class="load-error" role="alert"><p>No se pudo cargar. Revisa tu internet.</p><button type="button" class="btn small">Reintentar</button></div>';
+  el.querySelector('button').onclick = retry;
 }
 
 function escapeHtml(s){
@@ -817,20 +897,22 @@ document.getElementById('login-btn').onclick = async () => {
 };
 
 document.getElementById('logout-btn').onclick = async () => {
+  clearInterval(pollTimer);
   await sb.auth.signOut();
   document.getElementById('app').style.display = 'none';
   document.getElementById('login-screen').style.display = 'flex';
 };
 
+let pollTimer;
 async function onLoggedIn(user){
   document.getElementById('login-screen').style.display = 'none';
   document.getElementById('app').style.display = 'block';
   document.getElementById('who-label').textContent = user.email;
+  ['product-list','order-list','custom-order-list','category-list'].forEach(skeleton);
   await loadCategories();
-  await loadProducts();
-  await loadTheme();
-  await loadOrders();
-  await loadCustomOrders();
+  await Promise.all([loadProducts(), loadTheme(), loadOrders(), loadCustomOrders()]);
+  clearInterval(pollTimer);
+  pollTimer = setInterval(checkNewOrders, 30000);
 }
 
 async function checkSession(){
@@ -856,8 +938,12 @@ let PRODUCTS = [];
 let CURRENT_PHOTOS = [];
 
 async function loadCategories(){
-  const { data } = await sb.from('categories').select('*').order('sort_order');
-  CATEGORIES = data || [];
+  try{
+    CATEGORIES = await run(sb.from('categories').select('*').order('sort_order')) || [];
+  }catch(e){
+    loadError('category-list', loadCategories);
+    return;
+  }
   renderCategoryList();
   renderCategorySelect();
 }
@@ -885,8 +971,8 @@ function renderCategoryList(){
 
   list.querySelectorAll('input[type=text]').forEach(inp => {
     inp.onchange = async () => {
-      await sb.from('categories').update({ name: inp.value.trim() }).eq('id', inp.dataset.id);
-      toast('Categoría actualizada');
+      if(!inp.value.trim()){ toast('El nombre no puede quedar vacío', true); await loadCategories(); return; }
+      await save(sb.from('categories').update({ name: inp.value.trim() }).eq('id', inp.dataset.id), 'Categoría actualizada');
       await loadCategories();
       await loadProducts();
     };
@@ -895,8 +981,7 @@ function renderCategoryList(){
   list.querySelectorAll('[data-del]').forEach(btn => {
     btn.onclick = async () => {
       if(!confirm('¿Eliminar esta categoría? Los productos quedarán sin categoría.')) return;
-      await sb.from('categories').delete().eq('id', btn.dataset.del);
-      toast('Categoría eliminada');
+      await save(sb.from('categories').delete().eq('id', btn.dataset.del), 'Categoría eliminada');
       await loadCategories();
       await loadProducts();
     };
@@ -904,7 +989,7 @@ function renderCategoryList(){
 
   setupDragReorder(list, async (orderedIds) => {
     for(let i=0;i<orderedIds.length;i++){
-      await sb.from('categories').update({ sort_order: i }).eq('id', orderedIds[i]);
+      if(!await save(sb.from('categories').update({ sort_order: i }).eq('id', orderedIds[i]))) break;
     }
     await loadCategories();
   });
@@ -922,10 +1007,10 @@ function setupDragReorder(container, onReorder){
       else container.insertBefore(dragEl, after);
     });
   });
-  container.addEventListener('drop', () => {
+  container.ondrop = () => {
     const ids = [...container.querySelectorAll('.cat-row')].map(r => r.dataset.id);
     onReorder(ids);
-  });
+  };
 }
 
 function getDragAfterElement(container, y){
@@ -943,14 +1028,21 @@ function getDragAfterElement(container, y){
 document.getElementById('new-category-btn').onclick = async () => {
   const name = prompt('Nombre de la nueva categoría:');
   if(!name || !name.trim()) return;
-  await sb.from('categories').insert({ name: name.trim(), sort_order: CATEGORIES.length });
-  toast('Categoría creada');
+  await save(sb.from('categories').insert({ name: name.trim(), sort_order: CATEGORIES.length }), 'Categoría creada');
   await loadCategories();
 };
 
 async function loadProducts(){
-  const { data: products } = await sb.from('products').select('*').order('sort_order');
-  const { data: photos } = await sb.from('product_photos').select('*').order('sort_order');
+  let products, photos;
+  try{
+    [products, photos] = await Promise.all([
+      run(sb.from('products').select('*').order('sort_order')),
+      run(sb.from('product_photos').select('*').order('sort_order'))
+    ]);
+  }catch(e){
+    loadError('product-list', loadProducts);
+    return;
+  }
   const byProduct = {};
   (photos||[]).forEach(ph => {
     if(!byProduct[ph.product_id]) byProduct[ph.product_id] = [];
@@ -989,6 +1081,7 @@ function renderProductList(){
       </div>
     `;
     list.appendChild(row);
+    softImg(row.querySelector('img'));
   });
 
   list.querySelectorAll('[data-edit]').forEach(btn => {
@@ -1000,8 +1093,7 @@ function renderProductList(){
   list.querySelectorAll('[data-del]').forEach(btn => {
     btn.onclick = async () => {
       if(!confirm('¿Eliminar este producto?')) return;
-      await sb.from('products').delete().eq('id', btn.dataset.del);
-      toast('Producto eliminado');
+      await save(sb.from('products').delete().eq('id', btn.dataset.del), 'Producto eliminado');
       await loadProducts();
     };
   });
@@ -1040,12 +1132,37 @@ function openProductModal(product){
   CURRENT_PHOTOS = product ? product.photos.map(ph => ({ url: ph.photo_url, isNew:false })) : [];
   renderPhotoStrip();
 
-  document.getElementById('product-modal').classList.add('open');
+  const modal = document.getElementById('product-modal');
+  modal.querySelectorAll('.field-error').forEach(el => el.remove());
+  modal.querySelectorAll('.bad').forEach(el => el.classList.remove('bad'));
+  clearTimeout(modal._closing);
+  modal.classList.remove('closing');
+  modal.classList.add('open');
+  modal.querySelector('.modal').scrollTop = 0;
 }
 
-document.getElementById('pf-cancel').onclick = () => {
-  document.getElementById('product-modal').classList.remove('open');
-};
+function closeProductModal(){
+  const modal = document.getElementById('product-modal');
+  modal.classList.add('closing');
+  modal._closing = setTimeout(() => modal.classList.remove('open', 'closing'), 210);
+}
+document.getElementById('pf-cancel').onclick = closeProductModal;
+
+function fieldError(id, msg){
+  const input = document.getElementById(id);
+  const field = input.closest('.field');
+  field.querySelector('.field-error')?.remove();
+  field.classList.toggle('bad', !!msg);
+  if(!msg) return true;
+  const small = document.createElement('small');
+  small.className = 'field-error';
+  small.textContent = msg;
+  field.appendChild(small);
+  field.classList.remove('shake'); void field.offsetWidth; field.classList.add('shake');
+  input.focus();
+  return false;
+}
+['pf-name','pf-price'].forEach(id => document.getElementById(id).addEventListener('input', () => fieldError(id, '')));
 
 function renderPhotoStrip(){
   const strip = document.getElementById('pf-photos');
@@ -1055,6 +1172,7 @@ function renderPhotoStrip(){
     div.className = 'photo-thumb';
     div.innerHTML = `<img src="${ph.url}" alt="Foto del producto"><button class="rm" data-idx="${idx}" aria-label="Eliminar esta foto">✕</button>`;
     strip.appendChild(div);
+    softImg(div.querySelector('img'));
   });
   strip.querySelectorAll('.rm').forEach(btn => {
     btn.onclick = () => {
@@ -1078,13 +1196,15 @@ document.getElementById('pf-file-input').onchange = async (e) => {
 document.getElementById('pf-save').onclick = async () => {
   const id = document.getElementById('pf-id').value;
   const name = document.getElementById('pf-name').value.trim();
-  if(!name){ alert('Ponle un nombre al producto.'); return; }
+  if(!name){ fieldError('pf-name', 'Ponle un nombre al producto.'); return; }
+  const price = Number(document.getElementById('pf-price').value);
+  if(!(price > 0)){ fieldError('pf-price', 'Escribe el precio.'); return; }
 
-  const stockQty = Math.max(0, Number(document.getElementById('pf-stock-qty').value) || 0);
+  const stockQty = Math.max(0, Math.floor(Number(document.getElementById('pf-stock-qty').value) || 0));
   const payload = {
     name,
     description: document.getElementById('pf-desc').value.trim(),
-    price: Number(document.getElementById('pf-price').value) || 0,
+    price,
     category_id: document.getElementById('pf-category').value || null,
     is_combo: document.getElementById('pf-combo').checked,
     stock_quantity: stockQty,
@@ -1092,50 +1212,62 @@ document.getElementById('pf-save').onclick = async () => {
   };
 
   const saveBtn = document.getElementById('pf-save');
-  saveBtn.disabled = true; saveBtn.textContent = 'Guardando…';
+  busy(saveBtn, true);
 
   let productId = id;
-  if(id){
-    await sb.from('products').update(payload).eq('id', id);
-  } else {
-    const { data } = await sb.from('products').insert({ ...payload, sort_order: PRODUCTS.length }).select().single();
-    productId = data.id;
+  try{
+    if(id){
+      await run(sb.from('products').update(payload).eq('id', id));
+    } else {
+      const data = await run(sb.from('products').insert({ ...payload, sort_order: PRODUCTS.length }).select().single());
+      productId = data.id;
+    }
+  }catch(e){
+    console.error(e);
+    busy(saveBtn, false, 'Guardar');
+    toast('No se pudo guardar el producto. Inténtalo de nuevo.', true);
+    return;
   }
 
-  const newPhotos = CURRENT_PHOTOS.filter(p => p.isNew);
-  for(const ph of newPhotos){
+  // Fotos: sin límite de 10 s porque pueden tardar en subir
+  let failed = 0;
+  for(const ph of CURRENT_PHOTOS.filter(p => p.isNew)){
     const ext = ph.file.name.split('.').pop();
     const path = `${productId}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
     const { error: upErr } = await sb.storage.from('product-photos').upload(path, ph.file);
-    if(!upErr){
-      const { data: pub } = sb.storage.from('product-photos').getPublicUrl(path);
-      await sb.from('product_photos').insert({ product_id: productId, photo_url: pub.publicUrl, sort_order: 0 });
-    }
+    if(upErr){ failed++; continue; }
+    const { data: pub } = sb.storage.from('product-photos').getPublicUrl(path);
+    const { error } = await sb.from('product_photos').insert({ product_id: productId, photo_url: pub.publicUrl, sort_order: 0 });
+    if(error) failed++;
   }
 
   if(id){
     const keptUrls = CURRENT_PHOTOS.filter(p => !p.isNew).map(p => p.url);
     const original = PRODUCTS.find(p => p.id === id);
-    if(original){
-      for(const ph of original.photos){
-        if(!keptUrls.includes(ph.photo_url)){
-          await sb.from('product_photos').delete().eq('id', ph.id);
-        }
+    for(const ph of (original ? original.photos : [])){
+      if(!keptUrls.includes(ph.photo_url)){
+        const { error } = await sb.from('product_photos').delete().eq('id', ph.id);
+        if(error) failed++;
       }
     }
   }
 
-  saveBtn.disabled = false; saveBtn.textContent = 'Guardar';
-  document.getElementById('product-modal').classList.remove('open');
-  toast('Producto guardado');
+  busy(saveBtn, false, 'Guardar');
+  closeProductModal();
+  if(failed) toast(`Producto guardado, pero ${failed} foto(s) fallaron. Ábrelo y revísalas.`, true);
+  else toast('Producto guardado ✓');
   await loadProducts();
 };
 
 let ORDERS = [];
 
 async function loadOrders(){
-  const { data } = await sb.from('orders').select('*').order('created_at', { ascending:false });
-  ORDERS = data || [];
+  try{
+    ORDERS = await run(sb.from('orders').select('*').order('created_at', { ascending:false })) || [];
+  }catch(e){
+    loadError('order-list', loadOrders);
+    return;
+  }
   updateOrdersBadge();
   renderOrders();
 }
@@ -1241,8 +1373,8 @@ function renderOrders(){
 
   list.querySelectorAll('.status-select').forEach(sel => {
     sel.onchange = async () => {
-      await sb.from('orders').update({ status: sel.value }).eq('id', sel.dataset.id);
-      toast('Pedido actualizado');
+      sel.disabled = true;
+      await save(sb.from('orders').update({ status: sel.value }).eq('id', sel.dataset.id), 'Pedido actualizado ✓');
       await loadOrders();
     };
   });
@@ -1251,8 +1383,12 @@ function renderOrders(){
 let CUSTOM_ORDERS = [];
 
 async function loadCustomOrders(){
-  const { data } = await sb.from('custom_orders').select('*').order('created_at', { ascending:false });
-  CUSTOM_ORDERS = data || [];
+  try{
+    CUSTOM_ORDERS = await run(sb.from('custom_orders').select('*').order('created_at', { ascending:false })) || [];
+  }catch(e){
+    loadError('custom-order-list', loadCustomOrders);
+    return;
+  }
   updateCustomOrdersBadge();
   renderCustomOrders();
 }
@@ -1316,12 +1452,43 @@ function renderCustomOrders(){
 
   list.querySelectorAll('.status-select').forEach(sel => {
     sel.onchange = async () => {
-      await sb.from('custom_orders').update({ status: sel.value }).eq('id', sel.dataset.id);
-      toast('Encargo actualizado');
+      sel.disabled = true;
+      await save(sb.from('custom_orders').update({ status: sel.value }).eq('id', sel.dataset.id), 'Encargo actualizado ✓');
       await loadCustomOrders();
     };
   });
 }
+
+// Pedidos y encargos nuevos: se revisan solos cada 30 s
+async function checkNewOrders(){
+  if(document.hidden) return;
+  if(document.activeElement && document.activeElement.classList.contains('status-select')) return;
+  const sources = [
+    { table:'orders', list:'order-list', badge:'orders-badge', get:() => ORDERS, set:v => { ORDERS = v; }, draw:() => { updateOrdersBadge(); renderOrders(); }, msg:'¡Llegó un pedido nuevo! 🌸' },
+    { table:'custom_orders', list:'custom-order-list', badge:'custom-orders-badge', get:() => CUSTOM_ORDERS, set:v => { CUSTOM_ORDERS = v; }, draw:() => { updateCustomOrdersBadge(); renderCustomOrders(); }, msg:'¡Llegó un encargo nuevo! ✨' }
+  ];
+  for(const src of sources){
+    try{
+      const data = await run(sb.from(src.table).select('*').order('created_at', { ascending:false })) || [];
+      if(JSON.stringify(data) === JSON.stringify(src.get())) continue;
+      const known = new Set(src.get().map(o => o.id));
+      const isNew = data.some(o => !known.has(o.id));
+      src.set(data);
+      const list = document.getElementById(src.list);
+      list.classList.add('quiet');
+      src.draw();
+      if(isNew){
+        toast(src.msg);
+        const badge = document.getElementById(src.badge);
+        badge.classList.remove('pop'); void badge.offsetWidth; badge.classList.add('pop');
+        if(navigator.vibrate) navigator.vibrate(120);
+      }
+    }catch(e){ console.warn('No se pudo revisar', src.table, e); }
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if(!document.hidden && document.getElementById('app').style.display === 'block') checkNewOrders();
+});
 
 const SEASON_SHAPES = {
   circles: { label: 'Círculos (clásico)', path: 'M12,2 a10,10 0 1,0 0.001,0 Z' },
@@ -1351,8 +1518,17 @@ function renderSeasonShapePreview(key){
 }
 
 async function loadTheme(){
-  const { data } = await sb.from('site_config').select('*').eq('id',1).single();
+  const saveBtns = ['save-appearance-btn','save-business-btn'].map(i => document.getElementById(i));
+  saveBtns.forEach(b => { b.disabled = true; }); // no guardar campos vacíos si no cargó
+  let data;
+  try{
+    data = await run(sb.from('site_config').select('*').eq('id',1).single());
+  }catch(e){
+    toast('No se cargó la configuración. Recarga la página.', true);
+    return;
+  }
   if(!data) return;
+  saveBtns.forEach(b => { b.disabled = false; });
   document.getElementById('theme-name').value = data.business_name;
   document.getElementById('theme-tagline').value = data.tagline;
   document.getElementById('theme-whatsapp').value = data.whatsapp_number;
@@ -1492,8 +1668,10 @@ document.getElementById('save-appearance-btn').onclick = async () => {
     season_shape: document.getElementById('theme-season-shape').value,
     season_color: document.getElementById('theme-season-color').value
   };
-  await sb.from('site_config').update(payload).eq('id', 1);
-  toast('Apariencia guardada — ya se ve reflejada en la tienda');
+  const btn = document.getElementById('save-appearance-btn');
+  busy(btn, true);
+  await save(sb.from('site_config').update(payload).eq('id', 1), 'Apariencia guardada — ya se ve reflejada en la tienda');
+  busy(btn, false, 'Guardar cambios');
 };
 
 document.getElementById('save-business-btn').onclick = async () => {
@@ -1508,8 +1686,10 @@ document.getElementById('save-business-btn').onclick = async () => {
     is_open: document.getElementById('theme-is-open').checked,
     closed_message: document.getElementById('theme-closed-message').value.trim()
   };
-  await sb.from('site_config').update(payload).eq('id', 1);
-  toast('Datos del negocio guardados');
+  const btn = document.getElementById('save-business-btn');
+  busy(btn, true);
+  await save(sb.from('site_config').update(payload).eq('id', 1), 'Datos del negocio guardados ✓');
+  busy(btn, false, 'Guardar cambios');
 };
 </script>
 </body>
